@@ -3,17 +3,16 @@ use reqwest::header::ACCEPT;
 
 use crate::config::CONFIG;
 
-use super::{HTTP_CLIENT, YoutubeChannel, utils::ChannelApiResponse};
+use super::{API_KEY_HEADER, HTTP_CLIENT, YoutubeChannel, utils::ChannelApiResponse};
 
 pub async fn get_channel_api(channel_id: &str) -> Result<YoutubeChannel> {
-    let url = format!(
-        "https://www.googleapis.com/youtube/v3/channels?part=id,snippet&key={}&id={}",
-        CONFIG.youtube.apikey, channel_id
-    );
+    let url =
+        format!("https://www.googleapis.com/youtube/v3/channels?part=id,snippet&id={channel_id}");
 
     let response = HTTP_CLIENT //
         .get(url)
         .header(ACCEPT, "application/json")
+        .header(API_KEY_HEADER, &CONFIG.youtube.apikey)
         .send()
         .await?;
     if response.status().as_u16() != 200 {

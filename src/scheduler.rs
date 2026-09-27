@@ -1,8 +1,9 @@
+use std::collections::HashSet;
+
 use anyhow::Result;
 use tokio_cron_scheduler::{Job, JobScheduler};
 
 use crate::{
-    api::DbVideo,
     config::CONFIG,
     pages, sqlite,
     youtube::{self, videos},
@@ -16,8 +17,12 @@ pub async fn init_scheduler() -> Result<()> {
     scheduler
         .add(Job::new_async("30 14,29,44,59 * * * *", |_, _| {
             Box::pin(async {
+                if let Err(e) = add_missing_channels().await {
+                    tracing::error!("failed to add missing channels: {e:#}");
+                }
+
                 if let Err(e) = check_new_videos().await {
-                    tracing::error!("failed to check new videos: {e}");
+                    tracing::error!("failed to check new videos: {e:#}");
                 }
             })
         })?)
@@ -29,11 +34,15 @@ pub async fn init_scheduler() -> Result<()> {
         .add(Job::new_async("0 0/5 * * * *", |_, _| {
             Box::pin(async {
                 if let Err(e) = check_existing_videos().await {
-                    tracing::error!("failed to update videos: {e}");
+                    tracing::error!("failed to update videos: {e:#}");
                 }
 
                 if let Err(e) = pages::refresh_page(pages::Pages::Root).await {
-                    tracing::error!("failed to refresh root page: {e}");
+                    tracing::error!("failed to refresh root page: {e:#}");
+                }
+
+                if let Err(e) = pages::refresh_page(pages::Pages::List).await {
+                    tracing::error!("failed to refresh list page: {e:#}");
                 }
             })
         })?)
@@ -44,7 +53,7 @@ pub async fn init_scheduler() -> Result<()> {
         .add(Job::new_async("0 0 0 * * 0", |_, _| {
             Box::pin(async {
                 if let Err(e) = update_channels().await {
-                    tracing::error!("failed to update channels: {e}");
+                    tracing::error!("failed to update channels: {e:#}");
                 }
             })
         })?)
@@ -52,18 +61,34 @@ pub async fn init_scheduler() -> Result<()> {
 
     scheduler.start().await?;
 
-    let db_channel = sqlite::get_db_channels()?;
+    let channel_ids: Vec<String> = CONFIG.oshi.values().cloned().collect();
+    sqlite::set_db_enabled_channels(&channel_ids)?;
 
-    for (alias, id) in CONFIG.oshi.clone() {
-        if !db_channel.iter().any(|c| c.id == id) {
-            let api_channel = youtube::channels::get_channel_api(&id).await?;
-
-            tracing::info!("adding {} to db", alias);
-            sqlite::upsert_db_channel(api_channel.into())?;
-        }
-    }
+    add_missing_channels().await?;
 
     pages::refresh_page(pages::Pages::List).await.unwrap();
+
+    Ok(())
+}
+
+async fn add_missing_channels() -> Result<()> {
+    let db_channels = sqlite::get_db_channels()?;
+
+    for (alias, id) in &CONFIG.oshi {
+        if db_channels.iter().any(|c| &c.id == id) {
+            continue;
+        }
+
+        match youtube::channels::get_channel_api(id).await {
+            Err(e) => {
+                tracing::error!("failed to fetch channel {}: {:#}", alias, e);
+            }
+            Ok(api_channel) => {
+                tracing::info!("adding {} to db", alias);
+                sqlite::upsert_db_channel(api_channel.into())?;
+            }
+        }
+    }
 
     Ok(())
 }
@@ -76,7 +101,17 @@ async fn check_new_videos() -> Result<()> {
 
     for channel in channel_ids {
         tracing::info!("checking channel {}", channel.name);
-        let video_ids = videos::get_video_ids_xml(&channel.id).await?;
+        let video_ids = match videos::get_video_ids_xml(&channel.id).await {
+            Ok(video_ids) => video_ids,
+            Err(e) => {
+                tracing::error!(
+                    "failed to fetch videos (xml) for channel {}: {:#}",
+                    channel.name,
+                    e
+                );
+                continue;
+            }
+        };
 
         if video_ids.is_empty() {
             tracing::info!("no videos found (xml) for channel {}", channel.name);
@@ -94,7 +129,7 @@ async fn check_new_videos() -> Result<()> {
 
     match youtube::videos::get_videos_api(&xml_video_ids).await {
         Err(e) => {
-            tracing::error!("failed to fetch videos: {}", e);
+            tracing::error!("failed to fetch videos: {:#}", e);
         }
         Ok(api_videos) => {
             if api_videos.is_empty() {
@@ -117,63 +152,38 @@ async fn check_new_videos() -> Result<()> {
 async fn check_existing_videos() -> Result<()> {
     tracing::info!("checking for updated videos");
 
-    let db_videos = sqlite::get_db_upcoming_videos(&None)?;
+    let db_video_ids = sqlite::get_db_unended_video_ids()?;
 
-    if db_videos.is_empty() {
+    if db_video_ids.is_empty() {
         tracing::info!("no videos found (db)");
         return Ok(());
     }
 
-    let db_video_ids: Vec<String> = db_videos //
-        .iter()
-        .map(|video| video.id.clone())
-        .collect();
-
     match youtube::videos::get_videos_api(&db_video_ids).await {
         Err(e) => {
-            tracing::error!("failed to fetch videos: {}", e);
+            tracing::error!("failed to fetch videos: {:#}", e);
             Ok(())
         }
         Ok(api_videos) => {
-            if api_videos.is_empty() {
-                tracing::info!("no videos found (api)");
+            // Anything the API no longer returns (deleted, privated, no longer a stream) is dropped
+            let api_video_ids: HashSet<&str> = api_videos.iter().map(|v| v.id.as_str()).collect();
+            let videos_to_delete: Vec<String> = db_video_ids
+                .into_iter()
+                .filter(|video_id| !api_video_ids.contains(video_id.as_str()))
+                .collect();
 
-                sqlite::delete_db_videos(&db_video_ids)?;
-            } else if db_videos.len() == api_videos.len() {
-                tracing::info!("upserting {} videos (api)", api_videos.len());
-                for api_video in &api_videos {
-                    tracing::debug!("upserting {}", api_video.id);
-                }
-
-                sqlite::upsert_db_videos(api_videos.iter().map(|video| video.into()).collect())?;
-            } else {
-                tracing::info!("cleaning up dangling videos");
-
-                let mut api_videos_iter = api_videos.iter();
-                let videos_to_delete: Vec<String> = db_video_ids
-                    .into_iter()
-                    .filter(|video_id| !api_videos_iter.any(|v| &v.id == video_id))
-                    .collect();
-
-                tracing::info!("deleting {} videos (api)", videos_to_delete.len());
-                for video_to_delete in &videos_to_delete {
-                    tracing::debug!("deleting {}", video_to_delete);
-                }
-
-                let mut videos_to_delete_iter = videos_to_delete.iter();
-                let videos_to_update: Vec<DbVideo> = db_videos //
-                    .into_iter()
-                    .filter(|video| !videos_to_delete_iter.any(|v_id| v_id == &video.id))
-                    .collect();
-
-                tracing::info!("upserting {} videos (api)", videos_to_update.len());
-                for video_to_update in &videos_to_update {
-                    tracing::debug!("upserting {}", video_to_update.id);
-                }
-
-                sqlite::upsert_db_videos(videos_to_update)?;
-                sqlite::delete_db_videos(&videos_to_delete)?;
+            tracing::info!("upserting {} videos (api)", api_videos.len());
+            for api_video in &api_videos {
+                tracing::debug!("upserting {}", api_video.id);
             }
+
+            tracing::info!("deleting {} videos (api)", videos_to_delete.len());
+            for video_to_delete in &videos_to_delete {
+                tracing::debug!("deleting {}", video_to_delete);
+            }
+
+            sqlite::upsert_db_videos(api_videos.iter().map(|video| video.into()).collect())?;
+            sqlite::delete_db_videos(&videos_to_delete)?;
 
             Ok(())
         }
@@ -195,7 +205,7 @@ async fn update_channels() -> Result<()> {
 
         match youtube::channels::get_channel_api(&channel.id).await {
             Err(e) => {
-                tracing::error!("failed to fetch channel {}: {}", channel.name, e);
+                tracing::error!("failed to fetch channel {}: {:#}", channel.name, e);
             }
             Ok(api_channel) => {
                 tracing::debug!("upserting channel {}", api_channel.id);

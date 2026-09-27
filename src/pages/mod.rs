@@ -41,19 +41,15 @@ pub async fn refresh_page(page: Pages) -> Result<()> {
                 channel_ids.push("all".to_string());
 
                 for channel_id in channel_ids {
-                    cache.lock().unwrap().remove(&Some(channel_id.clone()));
-
                     let ctx = PageContext { channel_id: Some(channel_id.clone()) };
-                    let content = page.render_text(ctx).await?;
+                    let content = page.build_text(ctx).await?;
 
                     cache.lock().unwrap().insert(Some(channel_id), content);
                 }
             }
             Pages::List => {
-                cache.lock().unwrap().remove(&None);
-
                 let ctx = PageContext { channel_id: None };
-                let content = page.render_text(ctx).await?;
+                let content = page.build_text(ctx).await?;
 
                 cache.lock().unwrap().insert(None, content);
             }
@@ -70,19 +66,15 @@ pub async fn refresh_page(page: Pages) -> Result<()> {
                 channel_ids.push("all".to_string());
 
                 for channel_id in channel_ids {
-                    cache.lock().unwrap().remove(&Some(channel_id.clone()));
-
                     let ctx = PageContext { channel_id: Some(channel_id.clone()) };
-                    let content = page.render_json(ctx).await?;
+                    let content = page.build_json(ctx).await?;
 
                     cache.lock().unwrap().insert(Some(channel_id), content);
                 }
             }
             Pages::List => {
-                cache.lock().unwrap().remove(&None);
-
                 let ctx = PageContext { channel_id: None };
-                let content = page.render_json(ctx).await?;
+                let content = page.build_json(ctx).await?;
 
                 cache.lock().unwrap().insert(None, content);
             }
@@ -90,6 +82,22 @@ pub async fn refresh_page(page: Pages) -> Result<()> {
     }
 
     Ok(())
+}
+
+impl Pages {
+    async fn build_text(&self, ctx: PageContext) -> Result<String> {
+        match self {
+            Pages::Root => index::Page {}.render_text(ctx).await,
+            Pages::List => list::Page {}.render_text(ctx).await,
+        }
+    }
+
+    async fn build_json(&self, ctx: PageContext) -> Result<String> {
+        match self {
+            Pages::Root => index::Page {}.render_json(ctx).await,
+            Pages::List => list::Page {}.render_json(ctx).await,
+        }
+    }
 }
 
 impl Render for Pages {
@@ -101,10 +109,7 @@ impl Render for Pages {
 
         tracing::debug!("cache miss for {:?} text", &ctx.channel_id);
 
-        let content = match self {
-            Pages::Root => index::Page {}.render_text(ctx.clone()).await?,
-            Pages::List => list::Page {}.render_text(ctx.clone()).await?,
-        };
+        let content = self.build_text(ctx.clone()).await?;
 
         TEXT_CACHE.lock().unwrap().insert(ctx.channel_id, content.clone());
 
@@ -119,10 +124,7 @@ impl Render for Pages {
 
         tracing::debug!("cache miss for {:?} json", &ctx.channel_id);
 
-        let content = match self {
-            Pages::Root => index::Page {}.render_json(ctx.clone()).await?,
-            Pages::List => list::Page {}.render_json(ctx.clone()).await?,
-        };
+        let content = self.build_json(ctx.clone()).await?;
 
         JSON_CACHE.lock().unwrap().insert(ctx.channel_id, content.clone());
 

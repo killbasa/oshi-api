@@ -1,4 +1,4 @@
-use std::{collections::HashMap, env, sync::LazyLock};
+use std::{collections::BTreeMap, env, sync::LazyLock};
 
 pub struct ServerConfig {
     pub host: String,
@@ -14,7 +14,7 @@ pub struct Config {
     pub server: ServerConfig,
     pub youtube: YoutubeConfig,
     pub browser_redirect: String,
-    pub oshi: HashMap<String, String>,
+    pub oshi: BTreeMap<String, String>,
 }
 
 impl Config {
@@ -34,7 +34,7 @@ impl Config {
             youtube: YoutubeConfig {
                 apikey: env::var("YOUTUBE_APIKEY").unwrap(), //
             },
-            oshi: HashMap::from([
+            oshi: BTreeMap::from([
                 ("furi".into(), "UCb8dLvDvmZ-d92KEy_9oWog".into()),
                 ("phish".into(), "UC9iiZCKQ9jnIM7zZ_mRX_cg".into()),
                 ("mono".into(), "UCdubotSy4pPOsiaW4MrYn3Q".into()),

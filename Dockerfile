@@ -1,4 +1,4 @@
-FROM rust:1.94.0-slim-bookworm AS builder
+FROM rust:1.98.1-slim-bookworm AS builder
 
 WORKDIR /temp
 
@@ -11,7 +11,7 @@ COPY ./Cargo.toml ./Cargo.lock ./
 
 RUN cargo build --locked --release
 
-FROM debian:13.3-slim
+FROM debian:13.6-slim
 
 WORKDIR /etc/oshi-api
 

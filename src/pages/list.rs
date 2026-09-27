@@ -40,7 +40,7 @@ impl Render for Page {
                         "{}\n  name: {}\n  url:  {}\n  id:   {}",
                         alias,
                         channel.name,
-                        &format!("https://www.youtube.com/channel/{}", channel.id).light_blue(),
+                        format!("https://www.youtube.com/channel/{}", channel.id).light_blue(),
                         channel.id
                     )
                 })

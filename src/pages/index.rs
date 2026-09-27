@@ -29,10 +29,6 @@ pub struct Page {}
 
 impl Render for Page {
     async fn render_text(&self, ctx: PageContext) -> Result<String> {
-        if ctx.channel_id.as_deref() == Some("invalid") {
-            return Ok("that channel is not tracked".to_string());
-        }
-
         let videos = match &ctx.channel_id {
             Some(channel_id) if channel_id == "all" => sqlite::get_db_upcoming_videos(&None)
                 .unwrap_or_else(|e| {
@@ -67,12 +63,6 @@ impl Render for Page {
     }
 
     async fn render_json(&self, ctx: PageContext) -> Result<String> {
-        if ctx.channel_id.as_deref() == Some("invalid") {
-            return Ok(serde_json::to_string(
-                &serde_json::json!({"error": "that channel is not tracked"}),
-            )?);
-        }
-
         let videos = match &ctx.channel_id {
             Some(channel_id) if channel_id == "all" => sqlite::get_db_upcoming_videos(&None)
                 .unwrap_or_else(|e| {
@@ -123,11 +113,11 @@ fn format_video_text(video: &DbVideo) -> String {
     if let Some(start_time) = &video.start_time {
         let (date, diff) = time::humanize(start_time);
 
-        entry.push_str(&format!("started:   {}\n", &format!("{date} UTC ({diff})")));
+        entry.push_str(&format!("started:   {date} UTC ({diff})\n"));
     } else {
         let (date, diff) = time::humanize(&video.scheduled_time);
 
-        entry.push_str(&format!("scheduled: {}\n", &format!("{date} UTC ({diff})")));
+        entry.push_str(&format!("scheduled: {date} UTC ({diff})\n"));
     }
 
     entry

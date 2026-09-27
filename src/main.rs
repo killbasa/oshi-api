@@ -60,6 +60,7 @@ fn negotiate(headers: &HeaderMap) -> ResponseFormat {
 }
 
 const CACHE_CONTROL_VALUE: HeaderValue = HeaderValue::from_static("public, max-age=60");
+const VARY_VALUE: HeaderValue = HeaderValue::from_static("accept, user-agent");
 const JSON_HEADER: HeaderValue = HeaderValue::from_static("application/json");
 const TEXT_HEADER: HeaderValue = HeaderValue::from_static("text/plain");
 
@@ -97,6 +98,32 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+async fn render(
+    page: Pages,
+    format: ResponseFormat,
+    ctx: PageContext,
+    mut res_headers: HeaderMap,
+) -> (StatusCode, HeaderMap, String) {
+    let (content, content_type) = match format {
+        ResponseFormat::Json => (page.render_json(ctx).await, JSON_HEADER),
+        _ => (page.render_text(ctx).await, TEXT_HEADER),
+    };
+
+    match content {
+        Ok(content) => {
+            res_headers.insert(header::CACHE_CONTROL, CACHE_CONTROL_VALUE);
+            res_headers.insert(header::CONTENT_TYPE, content_type);
+
+            (StatusCode::OK, res_headers, content)
+        }
+        Err(e) => {
+            tracing::error!("failed to render {:?}: {:#}", page, e);
+
+            (StatusCode::INTERNAL_SERVER_ERROR, res_headers, "internal server error".to_string())
+        }
+    }
+}
+
 // GET /health
 async fn get_health() -> StatusCode {
     StatusCode::OK
@@ -108,6 +135,7 @@ async fn get_root(
     req_headers: HeaderMap,
 ) -> impl axum::response::IntoResponse {
     let mut res_headers = HeaderMap::new();
+    res_headers.insert(header::VARY, VARY_VALUE);
 
     match negotiate(&req_headers) {
         ResponseFormat::Browser => {
@@ -115,43 +143,31 @@ async fn get_root(
             (StatusCode::TEMPORARY_REDIRECT, res_headers, "Redirecting to GitHub...".to_string())
         }
         format => {
-            let oshi = query.get("oshi").cloned();
-            let id: &Option<String> = match &oshi {
-                None => &Some("all".to_string()),
-                Some(alias) if !CONFIG.oshi.contains_key(alias) => &Some("invalid".to_string()),
-                Some(_) => &oshi.clone().and_then(|alias| {
-                    CONFIG //
-                        .oshi
-                        .get(&alias)
-                        .cloned()
-                }),
+            let channel_id = match query.get("oshi") {
+                None => "all".to_string(),
+                Some(alias) => match CONFIG.oshi.get(alias) {
+                    Some(id) => id.clone(),
+                    None => {
+                        let (content, content_type) = match format {
+                            ResponseFormat::Json => (
+                                serde_json::json!({"error": "that channel is not tracked"})
+                                    .to_string(),
+                                JSON_HEADER,
+                            ),
+                            _ => ("that channel is not tracked".to_string(), TEXT_HEADER),
+                        };
+
+                        res_headers.insert(header::CACHE_CONTROL, CACHE_CONTROL_VALUE);
+                        res_headers.insert(header::CONTENT_TYPE, content_type);
+
+                        return (StatusCode::NOT_FOUND, res_headers, content);
+                    }
+                },
             };
 
-            let ctx = PageContext { channel_id: id.clone() };
-            res_headers.insert(header::CACHE_CONTROL, CACHE_CONTROL_VALUE);
+            let ctx = PageContext { channel_id: Some(channel_id) };
 
-            match format {
-                ResponseFormat::Json => {
-                    let content = Pages::Root //
-                        .render_json(ctx)
-                        .await
-                        .expect("failed to render json page");
-
-                    res_headers.insert(header::CONTENT_TYPE, JSON_HEADER);
-
-                    (StatusCode::OK, res_headers, content)
-                }
-                _ => {
-                    let content = Pages::Root //
-                        .render_text(ctx)
-                        .await
-                        .expect("failed to render text page");
-
-                    res_headers.insert(header::CONTENT_TYPE, TEXT_HEADER);
-
-                    (StatusCode::OK, res_headers, content)
-                }
-            }
+            render(Pages::Root, format, ctx, res_headers).await
         }
     }
 }
@@ -159,6 +175,7 @@ async fn get_root(
 // GET /list
 async fn get_list(req_headers: HeaderMap) -> impl axum::response::IntoResponse {
     let mut res_headers = HeaderMap::new();
+    res_headers.insert(header::VARY, VARY_VALUE);
 
     match negotiate(&req_headers) {
         ResponseFormat::Browser => {
@@ -167,30 +184,8 @@ async fn get_list(req_headers: HeaderMap) -> impl axum::response::IntoResponse {
         }
         format => {
             let ctx = PageContext { channel_id: None };
-            res_headers.insert(header::CACHE_CONTROL, CACHE_CONTROL_VALUE);
 
-            match format {
-                ResponseFormat::Json => {
-                    let content = Pages::List //
-                        .render_json(ctx)
-                        .await
-                        .expect("failed to render json page");
-
-                    res_headers.insert(header::CONTENT_TYPE, JSON_HEADER);
-
-                    (StatusCode::OK, res_headers, content)
-                }
-                _ => {
-                    let content = Pages::Root //
-                        .render_text(ctx)
-                        .await
-                        .expect("failed to render text page");
-
-                    res_headers.insert(header::CONTENT_TYPE, TEXT_HEADER);
-
-                    (StatusCode::OK, res_headers, content)
-                }
-            }
+            render(Pages::List, format, ctx, res_headers).await
         }
     }
 }

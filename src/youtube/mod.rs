@@ -7,6 +7,8 @@ use std::{sync::LazyLock, time::Duration};
 
 use crate::api::{DbChannel, DbVideo};
 
+const API_KEY_HEADER: &str = "X-goog-api-key";
+
 pub static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
@@ -25,7 +27,7 @@ impl From<YoutubeChannel> for DbChannel {
         DbChannel {
             id: val.id,
             name: val.name,
-            disabled: 0, // Default to disabled
+            disabled: 0, // Default to enabled
         }
     }
 }

@@ -64,6 +64,20 @@ pub fn get_db_channels() -> Result<Vec<DbChannel>> {
     Ok(channels)
 }
 
+pub fn set_db_enabled_channels(channel_ids: &[String]) -> Result<()> {
+    let mut conn = DB.lock().expect("failed to lock DB");
+    let tx = conn.transaction()?;
+
+    tx.execute("UPDATE channels SET disabled = 1", [])?;
+
+    for channel_id in channel_ids {
+        tx.execute("UPDATE channels SET disabled = 0 WHERE id = ?1", params![channel_id])?;
+    }
+
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn upsert_db_channel(channel: DbChannel) -> Result<()> {
     let mut conn = DB.lock().expect("failed to lock DB");
     let tx = conn.transaction()?;
@@ -90,7 +104,8 @@ pub fn get_db_upcoming_videos(channel_id: &Option<String>) -> Result<Vec<DbVideo
 			FROM videos v
 			    INNER JOIN channels c ON v.channel_id = c.id
 			WHERE
-				v.end_time is null AND (?1 IS NULL OR v.channel_id = ?1)
+				v.end_time is null AND c.disabled = 0 AND (?1 IS NULL OR v.channel_id = ?1)
+				AND (v.start_time IS NOT NULL OR unixepoch(v.scheduled_time) > unixepoch('now', '-1 day'))
 			ORDER BY v.scheduled_time ASC
 			LIMIT 10",
     )?;
@@ -110,6 +125,23 @@ pub fn get_db_upcoming_videos(channel_id: &Option<String>) -> Result<Vec<DbVideo
     let videos = video_iter.collect::<Result<Vec<_>, rusqlite::Error>>()?;
 
     Ok(videos)
+}
+
+pub fn get_db_unended_video_ids() -> Result<Vec<String>> {
+    let conn = DB.lock().expect("failed to lock DB");
+
+    let mut stmt = conn.prepare(
+        "SELECT v.id
+			FROM videos v
+			    INNER JOIN channels c ON v.channel_id = c.id
+			WHERE v.end_time is null AND c.disabled = 0",
+    )?;
+
+    let id_iter = stmt.query_map([], |row| row.get(0))?;
+
+    let ids = id_iter.collect::<Result<Vec<String>, rusqlite::Error>>()?;
+
+    Ok(ids)
 }
 
 pub fn upsert_db_videos(videos: Vec<DbVideo>) -> Result<()> {

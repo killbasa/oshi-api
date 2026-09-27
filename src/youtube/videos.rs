@@ -4,7 +4,7 @@ use reqwest::header::{ACCEPT, USER_AGENT};
 use crate::config::CONFIG;
 
 use super::{
-    HTTP_CLIENT, YoutubeVideo,
+    API_KEY_HEADER, HTTP_CLIENT, YoutubeVideo,
     utils::{RawYoutubeVideo, VideoApiResponse},
     xml,
 };
@@ -20,14 +20,14 @@ pub async fn get_videos_api(video_ids: &[String]) -> Result<Vec<YoutubeVideo>> {
 
     for chunk in video_ids.chunks(50) {
         let url = format!(
-            "https://www.googleapis.com/youtube/v3/videos?part=snippet,liveStreamingDetails&key={}&id={}",
-            CONFIG.youtube.apikey,
+            "https://www.googleapis.com/youtube/v3/videos?part=snippet,liveStreamingDetails&id={}",
             chunk.join(",")
         );
 
         let response = HTTP_CLIENT //
             .get(url)
             .header(ACCEPT, "application/json")
+            .header(API_KEY_HEADER, &CONFIG.youtube.apikey)
             .send()
             .await?;
 
