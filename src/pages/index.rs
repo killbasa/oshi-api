@@ -17,6 +17,9 @@ struct VideoJson {
     title: String,
     url: String,
     id: String,
+    scheduled_time: String,
+    start_time: Option<String>,
+    end_time: Option<String>,
     channel: VideoChannel,
 }
 
@@ -51,7 +54,7 @@ impl Render for Page {
         };
 
         if videos.is_empty() {
-            return Ok("no upcoming streams".to_string());
+            return Ok("no upcoming streams\n".to_string());
         }
 
         let video_list: Vec<String> = videos //
@@ -137,6 +140,9 @@ fn format_video_json(video: &DbVideo) -> VideoJson {
         title: video.title.clone(),
         url: format!("https://www.youtube.com/watch?v={}", video.id),
         id: video.id.clone(),
+        scheduled_time: video.scheduled_time.clone(),
+        start_time: video.start_time.clone(),
+        end_time: video.end_time.clone(),
         channel: VideoChannel {
             name: video.channel_name.clone().unwrap_or_default(),
             id: video.channel_id.clone(),

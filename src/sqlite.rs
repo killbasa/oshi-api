@@ -134,7 +134,9 @@ pub fn get_db_unended_video_ids() -> Result<Vec<String>> {
         "SELECT v.id
 			FROM videos v
 			    INNER JOIN channels c ON v.channel_id = c.id
-			WHERE v.end_time is null AND c.disabled = 0",
+			WHERE
+				v.end_time is null AND c.disabled = 0
+				AND (v.start_time IS NOT NULL OR unixepoch(v.scheduled_time) > unixepoch('now', '-7 days'))",
     )?;
 
     let id_iter = stmt.query_map([], |row| row.get(0))?;

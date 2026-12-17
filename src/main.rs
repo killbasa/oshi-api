@@ -25,10 +25,13 @@ use reqwest::{
 };
 use std::{
     collections::HashMap,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, SocketAddr},
     str::FromStr,
 };
-use tokio::net::TcpListener;
+use tokio::{
+    net::TcpListener,
+    signal::unix::{SignalKind, signal},
+};
 use tower_http::cors;
 use utils::is_term;
 
@@ -62,7 +65,7 @@ fn negotiate(headers: &HeaderMap) -> ResponseFormat {
 const CACHE_CONTROL_VALUE: HeaderValue = HeaderValue::from_static("public, max-age=60");
 const VARY_VALUE: HeaderValue = HeaderValue::from_static("accept, user-agent");
 const JSON_HEADER: HeaderValue = HeaderValue::from_static("application/json");
-const TEXT_HEADER: HeaderValue = HeaderValue::from_static("text/plain");
+const TEXT_HEADER: HeaderValue = HeaderValue::from_static("text/plain; charset=utf-8");
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -83,7 +86,7 @@ async fn main() -> Result<()> {
         .route("/list", get(get_list))
         .layer(cors);
 
-    let host = Ipv4Addr::from_str(&CONFIG.server.host).expect("invalid host");
+    let host = IpAddr::from_str(&CONFIG.server.host).expect("invalid host");
     let socket = SocketAddr::from((host, CONFIG.server.port));
     let listener = TcpListener::bind(&socket).await?;
 
@@ -93,9 +96,23 @@ async fn main() -> Result<()> {
         listener, //
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
 
+    tracing::info!("shut down");
+
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let mut terminate = signal(SignalKind::terminate()).expect("failed to listen for SIGTERM");
+
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        _ = terminate.recv() => {},
+    }
+
+    tracing::info!("shutting down");
 }
 
 async fn render(
@@ -154,7 +171,7 @@ async fn get_root(
                                     .to_string(),
                                 JSON_HEADER,
                             ),
-                            _ => ("that channel is not tracked".to_string(), TEXT_HEADER),
+                            _ => ("that channel is not tracked\n".to_string(), TEXT_HEADER),
                         };
 
                         res_headers.insert(header::CACHE_CONTROL, CACHE_CONTROL_VALUE);

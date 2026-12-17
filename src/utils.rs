@@ -15,15 +15,35 @@ pub fn is_term(user_agent: Option<&HeaderValue>) -> bool {
         }
     };
 
-    if user_agent.contains("curl") {
-        return true;
-    }
+    let lowered = user_agent.to_ascii_lowercase();
 
-    if user_agent.starts_with("Wget") {
+    if lowered.contains("curl") || lowered.starts_with("wget") {
         return true;
     }
 
     tracing::debug!("user agent: {}", user_agent);
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(ua: &str) -> bool {
+        is_term(Some(&HeaderValue::from_str(ua).unwrap()))
+    }
+
+    #[test]
+    fn detects_terminal_clients() {
+        assert!(check("curl/8.5.0"));
+        assert!(check("Wget/1.21.4"));
+        assert!(check("wget2/2.1.0"));
+    }
+
+    #[test]
+    fn rejects_browsers_and_missing_ua() {
+        assert!(!check("Mozilla/5.0 (X11; Linux x86_64; rv:137.0) Gecko/20100101 Firefox/137.0"));
+        assert!(!is_term(None));
+    }
 }

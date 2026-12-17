@@ -5,7 +5,13 @@ const TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
 
 pub fn humanize(time: &str) -> (String, String) {
     let tz = &chrono::Utc::now().timezone();
-    let parsed = chrono::DateTime::parse_from_rfc3339(time).unwrap();
+    let parsed = match chrono::DateTime::parse_from_rfc3339(time) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            tracing::error!("failed to parse time {:?}: {}", time, e);
+            return (time.to_string(), "unknown".into());
+        }
+    };
 
     let delta = parsed.signed_duration_since(Utc::now());
     let periods = get_periods(delta);
@@ -102,4 +108,32 @@ fn get_minutes(td: TimeDelta) -> (Option<i64>, TimeDelta) {
 
 fn normalize(wholes: impl Into<Option<i64>>, remainder: Duration) -> (Option<i64>, TimeDelta) {
     (wholes.into().map(i64::abs).filter(|x| *x > 0), remainder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rfc3339(delta: TimeDelta) -> String {
+        (Utc::now() + delta).to_rfc3339()
+    }
+
+    #[test]
+    fn humanizes_future_and_past() {
+        let (_, future) = humanize(&rfc3339(TimeDelta::hours(2) + TimeDelta::minutes(5)));
+        assert!(future == "in 2h 5m" || future == "in 2h 4m", "{future}");
+
+        let (_, past) = humanize(&rfc3339(-(TimeDelta::days(1) + TimeDelta::hours(3))));
+        assert_eq!(past, "1d 3h ago");
+
+        let (_, now) = humanize(&rfc3339(TimeDelta::seconds(10)));
+        assert_eq!(now, "now");
+    }
+
+    #[test]
+    fn invalid_time_does_not_panic() {
+        let (date, diff) = humanize("not a time");
+        assert_eq!(date, "not a time");
+        assert_eq!(diff, "unknown");
+    }
 }

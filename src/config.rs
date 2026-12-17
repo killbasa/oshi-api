@@ -32,7 +32,7 @@ impl Config {
                 log_level: level,
             },
             youtube: YoutubeConfig {
-                apikey: env::var("YOUTUBE_APIKEY").unwrap(), //
+                apikey: env::var("YOUTUBE_APIKEY").expect("YOUTUBE_APIKEY must be set"), //
             },
             oshi: BTreeMap::from([
                 ("furi".into(), "UCb8dLvDvmZ-d92KEy_9oWog".into()),

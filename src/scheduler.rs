@@ -37,16 +37,12 @@ pub async fn init_scheduler() -> Result<()> {
                     tracing::error!("failed to update videos: {e:#}");
                 }
 
-                if let Err(e) = pages::refresh_page(pages::Pages::Root).await {
-                    tracing::error!("failed to refresh root page: {e:#}");
-                }
-
-                if let Err(e) = pages::refresh_page(pages::Pages::List).await {
-                    tracing::error!("failed to refresh list page: {e:#}");
-                }
+                refresh_pages().await;
             })
         })?)
         .await?;
+
+    scheduler.add(Job::new_async("0 * * * * *", |_, _| Box::pin(refresh_pages()))?).await?;
 
     // 12am, every sunday
     scheduler
@@ -59,16 +55,34 @@ pub async fn init_scheduler() -> Result<()> {
         })?)
         .await?;
 
-    scheduler.start().await?;
-
     let channel_ids: Vec<String> = CONFIG.oshi.values().cloned().collect();
     sqlite::set_db_enabled_channels(&channel_ids)?;
 
     add_missing_channels().await?;
 
-    pages::refresh_page(pages::Pages::List).await.unwrap();
+    pages::refresh_page(pages::Pages::List).await?;
+
+    scheduler.start().await?;
+
+    tokio::spawn(async {
+        if let Err(e) = check_new_videos().await {
+            tracing::error!("failed to check new videos: {e:#}");
+        }
+
+        refresh_pages().await;
+    });
 
     Ok(())
+}
+
+async fn refresh_pages() {
+    if let Err(e) = pages::refresh_page(pages::Pages::Root).await {
+        tracing::error!("failed to refresh root page: {e:#}");
+    }
+
+    if let Err(e) = pages::refresh_page(pages::Pages::List).await {
+        tracing::error!("failed to refresh list page: {e:#}");
+    }
 }
 
 async fn add_missing_channels() -> Result<()> {
@@ -137,7 +151,7 @@ async fn check_new_videos() -> Result<()> {
                 return Ok(());
             }
 
-            tracing::info!("found {} videos (xml)", api_videos.len());
+            tracing::info!("found {} videos (api)", api_videos.len());
             for api_video in &api_videos {
                 tracing::debug!("upserting {}", api_video.id);
             }

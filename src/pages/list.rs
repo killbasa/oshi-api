@@ -28,7 +28,7 @@ impl Render for Page {
         });
 
         if channels.is_empty() {
-            return Ok("no channels found".to_string());
+            return Ok("no channels found\n".to_string());
         }
 
         let channel_list: Vec<String> = CONFIG
@@ -47,7 +47,7 @@ impl Render for Page {
             })
             .collect();
 
-        Ok(channel_list.join("\n"))
+        Ok(channel_list.join("\n") + "\n")
     }
 
     async fn render_json(&self, _ctx: PageContext) -> Result<String> {
